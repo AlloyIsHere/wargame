@@ -1,6 +1,6 @@
 # Grid Wars
 
-A daily-AP grid battle game for a small group. 15×15 board, 3 HP, 2 starting AP, +1 AP every weekday at 4 PM Eastern (none on weekends).
+A daily-AP grid battle game for a small group. 19×19 board, 3 HP, 2 starting AP, +1 AP every weekday at 4 PM Eastern (none on weekends).
 
 - `index.html`: the whole website (host it on GitHub Pages)
 - `supabase/schema.sql`: the database and all the game rules (runs on Supabase, free)

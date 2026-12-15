@@ -9,7 +9,7 @@
 create table if not exists game (
   id        int primary key default 1 check (id = 1),
   status    text not null default 'lobby' check (status in ('lobby','active','ended')),
-  size      int  not null default 15,
+  size      int  not null default 19,
   start_ap  int  not null default 2,
   day       int  not null default 0,
   last_tick date,   -- (old, unused)
@@ -431,6 +431,7 @@ revoke all on spawn_near from anon, authenticated;
 create or replace function _place_all()
 returns void language plpgsql security definer set search_path = public as $$
 declare n int; sz int; t int; i int; j int; k int; cx int; cy int; ok boolean;
+        t0 timestamptz := clock_timestamp();  -- time budget (Supabase cuts requests off at ~8s)
         xs int[]; ys int[]; bxs int[]; bys int[];
         d float; nn float; s_nn float; s_nn2 float; cnt int; s_c float; s_c2 float;
         score float; best float := 'infinity'; r record; fx int; fy int; mn float;
@@ -443,12 +444,14 @@ begin
   t := 0;
   loop
     t := t + 1;
-    -- 300 layouts, or up to 1500 if we still haven't found one with nobody boxed in
-    exit when (t > 300 and best < 100) or t > 1500;
+    -- 300 layouts, or up to 1500 if we still haven't found one with nobody boxed in,
+    -- but stop after ~2 seconds and keep the best so far (bigger games are slower)
+    exit when (t > 300 and best < 100) or t > 1500
+           or clock_timestamp() - t0 > interval '2 seconds';
     xs := '{}'; ys := '{}';
     for i in 1..n loop
       ok := false;
-      for k in 1..300 loop
+      for k in 1..150 loop
         cx := 1 + floor(random() * (sz - 2))::int;
         cy := 1 + floor(random() * (sz - 2))::int;
         ok := _spawnable(cx, cy, sz);
@@ -549,7 +552,7 @@ begin
         end loop;
       end if;
       if rep_ < best_rep then best_rep := rep_; best_ids := ids; end if;
-      exit when best_rep = 0;
+      exit when best_rep = 0 or clock_timestamp() - t0 > interval '3 seconds';
     end loop;
     for i in 1..n loop
       update players set x = bxs[i], y = bys[i], alive = true, killed_by = null where id = best_ids[i];
