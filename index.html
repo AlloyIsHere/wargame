@@ -187,8 +187,14 @@ function inRange(x1, y1, x2, y2, r) {
   const dx = Math.abs(x1 - x2), dy = Math.abs(y1 - y2);
   return Math.max(dx, dy) <= r || ((dx === 0 || dy === 0) && dx + dy <= r + 1);
 }
-function iconHtml(icon) {
-  if (icon.startsWith('data:image')) { const i = document.createElement('img'); i.src = icon; return i.outerHTML; }
+// If a picture fails to load, swap in the player's backup emoji (or ❓)
+function iconFail(img) { const s = document.createElement('span'); s.textContent = img.dataset.bk || '❓'; img.replaceWith(s); }
+function iconHtml(icon, backup) {
+  if (!icon) icon = backup || '❓';
+  if (icon.startsWith('data:image') || /^https?:\/\//.test(icon)) {
+    const i = document.createElement('img'); i.src = icon; i.dataset.bk = backup || '❓';
+    i.setAttribute('onerror', 'iconFail(this)'); return i.outerHTML;
+  }
   const s = document.createElement('span'); s.textContent = icon; return s.outerHTML;
 }
 const esc = s => { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; };
@@ -328,7 +334,7 @@ function render(events) {
     if (A.alive && ['active', 'pregame'].includes(game.status) && inRange(A.x, A.y, x, y, A.range)) t.classList.add('range');
     const p = at[x + ',' + y], ghosts = at['g' + x + ',' + y];
     if (p) {
-      t.innerHTML = iconHtml(p.icon) + `<span class="hp">${'❤️'.repeat(p.hp)}</span>`;
+      t.innerHTML = iconHtml(p.icon, p.backup_icon) + `<span class="hp">${'❤️'.repeat(p.hp)}</span>`;
       t.title = `${p.name} — ${p.hp} HP`;
       if (p.id === A.id) t.classList.add('me');
       t.onclick = () => select(p);
@@ -340,7 +346,7 @@ function render(events) {
     if (selected && !p && ghosts?.some(g => g.id === selected.id)) t.classList.add('sel');
     b.appendChild(t);
   }
-  $('meName').innerHTML = iconHtml(A.icon) + ' ' + esc(A.name) + (A.alive ? '' : ' (eliminated)') + (A !== me ? ' <small>(bot)</small>' : '');
+  $('meName').innerHTML = iconHtml(A.icon, A.backup_icon) + ' ' + esc(A.name) + (A.alive ? '' : ' (eliminated)') + (A !== me ? ' <small>(bot)</small>' : '');
   $('meHp').textContent = A.alive ? '❤️'.repeat(A.hp) + '🖤'.repeat(Math.max(0, 3 - A.hp)) : '💀';
   $('meAp').textContent = A === me ? me.ap : '?'; $('meRange').textContent = A.range;
   const winner = players.find(p => p.id === game.winner);
@@ -353,7 +359,7 @@ function render(events) {
   $('voteList').innerHTML = '';
   players.filter(p => p.alive).forEach(p => {
     const b = document.createElement('button'); b.className = 'votebtn' + (p.id === vote ? ' on' : '');
-    b.innerHTML = iconHtml(p.icon) + ' ' + esc(p.name);
+    b.innerHTML = iconHtml(p.icon, p.backup_icon) + ' ' + esc(p.name);
     b.onclick = () => act('vote', { t: p.id });
     $('voteList').appendChild(b);
   });
@@ -373,7 +379,7 @@ function renderPlayerList() {
     const row = document.createElement('div');
     row.className = 'pl' + (p.alive ? '' : ' dead') + (selected?.id === p.id ? ' sel' : '');
     const status = game.status === 'lobby' ? '' : p.alive ? '❤️'.repeat(p.hp) : '💀';
-    row.innerHTML = `<span class="pic">${iconHtml(p.icon)}</span><span class="nm">${esc(p.name)}${p.id === me.id ? ' <small>(you)</small>' : ''}${p.is_bot ? ' <small>(bot)</small>' : ''}${p.is_admin ? ' <small>🛠️</small>' : ''}</span><span>${status}</span>`;
+    row.innerHTML = `<span class="pic">${iconHtml(p.icon, p.backup_icon)}</span><span class="nm">${esc(p.name)}${p.id === me.id ? ' <small>(you)</small>' : ''}${p.is_bot ? ' <small>(bot)</small>' : ''}${p.is_admin ? ' <small>🛠️</small>' : ''}</span><span>${status}</span>`;
     row.onclick = () => select(p);
     $('plist').appendChild(row);
   });

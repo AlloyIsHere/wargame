@@ -82,9 +82,11 @@ revoke all on game, players, votes, events from anon, authenticated;
 grant select on game, players, votes, events to authenticated;
 
 -- Public view of the board: everything except AP.
+alter table players add column if not exists backup_icon text;  -- emoji shown if the picture fails to load
+
 create or replace view public_players as
   select id, name, icon, x, y, hp, case when is_bot then range end as range,
-         alive, killed_by, is_admin, is_bot from players;
+         alive, killed_by, is_admin, is_bot, backup_icon from players;
 revoke all on public_players from anon;
 grant select on public_players to authenticated;
 
