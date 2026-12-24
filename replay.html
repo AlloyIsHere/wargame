@@ -94,7 +94,7 @@ function describe(s) {
 
 function filter() {
   const from = +$('from').value || 0;
-  steps = all.filter(s => s.id >= from && ($('showTest').checked || !s.test) && ($('showMoves').checked || s.kind !== 'move'));
+  steps = all.filter((s, k) => k >= all.findIndex(r => r.id === from || !from) && ($('showTest').checked || !s.test) && ($('showMoves').checked || s.kind !== 'move'));
   $('scrub').max = Math.max(0, steps.length - 1);
   i = Math.min(i, Math.max(0, steps.length - 1));
   draw();
@@ -163,7 +163,7 @@ addEventListener('keydown', e => {
   size = g?.size || 19;
   for (const p of pp || []) icons[p.id] = { icon: p.icon, backup: p.backup_icon };
   for (let from = 0; ; from += 1000) {   // the API returns at most 1000 rows per request
-    const { data, error } = await sb.from('replay_log').select('*').order('id').range(from, from + 999);
+    const { data, error } = await sb.from('replay_log').select('*').order('ts').order('id').range(from, from + 999);
     if (error) return $('msg').textContent = 'Error: ' + error.message;
     all.push(...data); if (data.length < 1000) break;
   }
