@@ -234,6 +234,7 @@ create table if not exists replay_log (
   test   boolean not null default false,
   board  jsonb not null    -- [{id,name,x,y,hp,ap,range,alive}]
 );
+alter table replay_log add column if not exists guess boolean not null default false;  -- reconstructed, not recorded
 alter table replay_log enable row level security;
 drop policy if exists "admin reads replay" on replay_log;
 create policy "admin reads replay" on replay_log for select to authenticated
