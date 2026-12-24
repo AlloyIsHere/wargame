@@ -84,6 +84,8 @@ grant select on game, players, votes, events to authenticated;
 -- Public view of the board: everything except AP.
 alter table players add column if not exists backup_icon text;  -- emoji shown if the picture fails to load
 
+alter table game add column if not exists paused boolean not null default false;  -- breaks: no actions, no payouts
+
 create or replace view public_players as
   select id, name, icon, x, y, hp, case when is_bot then range end as range,
          alive, killed_by, is_admin, is_bot, backup_icon from players;
@@ -123,6 +125,7 @@ declare g game; p players;
 begin
   select * into g from game where id = 1 for update;
   if g.status <> 'active' then raise exception 'The game is not running'; end if;
+  if g.paused then raise exception 'The game is paused (break). Chat still works.'; end if;
   select * into p from players where id = _uid() for update;
   if not found then raise exception 'You are not registered'; end if;
   if need_alive and not p.alive then raise exception 'You are dead'; end if;
@@ -367,7 +370,7 @@ declare g game; et timestamp := now() at time zone 'America/New_York';
         winners text[] := '{}';
 begin
   select * into g from game where id = 1 for update;
-  if g.status <> 'active' then return; end if;
+  if g.status <> 'active' or g.paused then return; end if;
   if not force then
     if g.last_slot is null then   -- first run after upgrading: just remember where we are
       update game set last_slot = slot where id = 1; return;
@@ -723,6 +726,19 @@ begin
                              else '🚪 Late joins are closed' end);
 end $$;
 
+-- Pause the game for a break: no actions, no payouts. Resuming does NOT pay out the missed days.
+create or replace function admin_set_pause(p_on boolean)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  perform _admin();
+  update game set paused = p_on,
+                  last_slot = case when p_on then last_slot
+                                   else _last_slot(now() at time zone 'America/New_York') end
+  where id = 1;
+  perform _log('admin', case when p_on then '⏸️ The game is paused for the break. No actions or payouts until it resumes. Chat still works.'
+                             else '▶️ The game has resumed! Payouts start again at the next weekday 4 PM.' end);
+end $$;
+
 create or replace function admin_tick()
 returns void language plpgsql security definer set search_path = public as $$
 begin perform _admin(); perform daily_tick(true); end $$;
@@ -880,7 +896,7 @@ grant execute on function register(text,text), act_move(text), act_attack(uuid),
   act_upgrade(), act_revive(uuid), act_heal(uuid), jury_vote(uuid), admin_start(boolean), admin_tick(), admin_reopen(),
   admin_add_bots(int), admin_act(uuid,text,uuid,text,int), admin_end_test(),
   jury_status(), chat_create(text,uuid[]), chat_add(bigint,uuid), chat_leave(bigint),
-  chat_send(bigint,text), my_chats(), can_see_chat(bigint), admin_remove(uuid), admin_place(), admin_rename(uuid,text), admin_restore_name(uuid), admin_set_late(boolean),
+  chat_send(bigint,text), my_chats(), can_see_chat(bigint), admin_remove(uuid), admin_place(), admin_rename(uuid,text), admin_restore_name(uuid), admin_set_late(boolean), admin_set_pause(boolean),
   admin_set(uuid,int,int,int,int,int,boolean), admin_list(), in_range(int,int,int,int,int)
   to authenticated;
 
