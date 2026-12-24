@@ -6,7 +6,16 @@
 
 delete from replay_log where guess;
 
-drop table if exists pg_temp.st;
+-- The 🇮🇱 at (11,9) on the start screenshot was the deleted duplicate account.
+-- The real YuviElProMaxs most likely started where he is now, (14,8): from there range 4
+-- reaches both W.D Goonster and PRAT, and his AP leaves no room for moves.
+update replay_log r set board = (
+  select jsonb_agg(case when e->>'name' = 'YuviElProMaxs'
+                        then e || '{"x": 14, "y": 8}'::jsonb else e end)
+  from jsonb_array_elements(r.board) e)
+where kind = 'snapshot' and detail = 'Season 2 starting positions';
+
+drop table if exists st;
 create temp table st (id uuid, name text, x int, y int, hp int, ap int, range int, alive boolean);
 
 -- starting board from the screenshot snapshot (everyone 3 HP, 2 AP, range 2)
@@ -92,12 +101,7 @@ begin
     ('2026-12-23 21:36', 'move',    'la fairs',        null,              'up'),
     ('2026-12-23 21:37', 'hit',     'la fairs',        'whipped cream',   null),
     ('2026-12-23 21:37', 'hit',     'la fairs',        'whipped cream',   null),
-    ('2026-12-23 21:37', 'hit',     'la fairs',        'whipped cream',   null),
-    -- Yuvi ends at (14,8) but the log leaves him only ~1 spare AP: these 4 moves are the shakiest guess
-    ('2026-12-23 22:00', 'move',    'YuviElProMaxs',   null,              'right'),
-    ('2026-12-23 22:01', 'move',    'YuviElProMaxs',   null,              'right'),
-    ('2026-12-23 22:02', 'move',    'YuviElProMaxs',   null,              'right'),
-    ('2026-12-23 22:03', 'move',    'YuviElProMaxs',   null,              'up')
+    ('2026-12-23 21:37', 'hit',     'la fairs',        'whipped cream',   null)
   ) v(t, what, actor, target, extra)
   loop
     st_ts := (r.t || ':00')::timestamp at time zone 'America/New_York';
