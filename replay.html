@@ -170,8 +170,13 @@ addEventListener('keydown', e => {
   // grow the board if an older season used a bigger one
   for (const s of all) for (const p of s.board) size = Math.max(size, p.x + 1, p.y + 1);
   const starts = all.filter(s => s.kind === 'start' || s.kind === 'positions' || s.kind === 'snapshot');
-  $('from').innerHTML = '<option value="0">Beginning</option>' + starts.map(s =>
-    `<option value="${s.id}">${describe(s).replace(/<[^>]+>/g, '')} · ${new Date(s.ts).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}${s.test ? ' (test)' : ''}</option>`).join('');
+  const dayOf = s => new Date(s.ts).toLocaleDateString('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric' });
+  const days = []; let last = '';
+  for (const s of all) { if (s.test) continue; const d = dayOf(s); if (d !== last) { days.push([s.id, d]); last = d; } }
+  $('from').innerHTML = '<option value="0">Beginning</option>'
+    + '<optgroup label="Days">' + days.map(([id, d]) => `<option value="${id}">📅 ${d}</option>`).join('') + '</optgroup>'
+    + '<optgroup label="Starts &amp; snapshots">' + starts.map(s =>
+    `<option value="${s.id}">${describe(s).replace(/<[^>]+>/g, '')} · ${dayOf(s)}${s.test ? ' (test)' : ''}</option>`).join('') + '</optgroup>';
   $('msg').classList.add('hidden'); $('controls').classList.remove('hidden');
   filter();
 })();

@@ -114,7 +114,7 @@ begin
     if r.what = 'join' then
       insert into st select id, name, split_part(r.extra, ',', 1)::int, split_part(r.extra, ',', 2)::int, 3, 2, 2, true
       from players where name = r.actor;
-      kind := 'snapshot'; det := r.actor || ' joins the game (spawn spot guessed)';
+      continue;   -- no replay step of its own: nick just appears on the next one
     elsif r.what = 'move' then
       update st set x = x + case r.extra when 'left' then -1 when 'right' then 1 else 0 end,
                     y = y + case r.extra when 'up' then -1 when 'down' then 1 else 0 end,
