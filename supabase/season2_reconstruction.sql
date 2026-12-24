@@ -4,6 +4,8 @@
 -- Safe to run again: it deletes its own rows first.
 -- Needs: the latest schema.sql, and the "Season 2 starting positions" snapshot.
 
+alter table replay_log add column if not exists guess boolean not null default false;
+
 delete from replay_log where guess;
 
 -- The 🇮🇱 at (11,9) on the start screenshot was the deleted duplicate account.
