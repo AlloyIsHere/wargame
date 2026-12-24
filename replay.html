@@ -25,6 +25,8 @@
   .c.target { box-shadow:0 0 0 3px var(--red); z-index:2; }
   .c.target.heal { box-shadow:0 0 0 3px var(--green); }
   .c.range { background:#4b8467; }
+  .c.me { box-shadow:0 0 0 3px #5aa9ff; z-index:2; }
+  #caption .mine { font-size:14px; color:#9cc8ff; }
   #boom { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:110px; pointer-events:none; opacity:0; transition:opacity .25s; }
   #controls { background:var(--panel); padding:10px 14px; border-radius:8px; margin:12px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:center; max-width:900px; }
   button, select { font:inherit; background:#2c5040; color:var(--text); border:1px solid #4a7a62; border-radius:6px; padding:6px 10px; cursor:pointer; }
@@ -37,7 +39,7 @@
 <body>
 <h1>⚔️ GRID WARS · REPLAY</h1>
 <div id="msg">Loading…</div>
-<div id="caption"><div class="t"></div><div class="d"></div></div>
+<div id="caption"><div class="t"></div><div class="d"></div><div class="mine"></div></div>
 <div id="wrap"><div id="board"></div><div id="boom">💀</div></div>
 <div id="controls" class="hidden">
   <button id="prev">⏮</button><button id="play">▶️ Play</button><button id="next">⏭</button>
@@ -47,6 +49,7 @@
   <label><input type="checkbox" id="showMoves" checked> Moves</label>
   <label><input type="checkbox" id="showAp"> Show AP &amp; range</label>
   <label><input type="checkbox" id="showTest"> Test runs</label>
+  <label><input type="checkbox" id="pov"> 👁️ POV of <select id="povWho"></select></label>
   <small>Press <b>H</b> to hide these controls while recording, <b>Space</b> to play/pause, <b>←/→</b> to step.</small>
 </div>
 <script>
@@ -92,9 +95,26 @@ function describe(s) {
   }
 }
 
+// ---------- POV mode: only what one player could know at the time ----------
+const povName = () => $('pov').checked ? $('povWho').value : null;
+function povSees(s, me) {
+  const mine = s.actor === me || s.target === me;
+  if (['give', 'upgrade', 'vote'].includes(s.kind)) return mine;   // AP, range and votes are hidden
+  return true;                                                       // moves, hearts, deaths and payouts are on the board/feed
+}
+// caption + whether the actor may be highlighted
+function povCaption(s, me) {
+  const a = esc(s.actor), t = esc(s.target);
+  if (s.actor === me) return [describe(s), true];
+  if (s.kind === 'attack') return [s.target === me ? '💔 You were hit! (no idea by who)' : `💔 ${t} lost a heart`, false];
+  if (s.kind === 'heal') return [s.target === me ? `💚 ${a} healed you!` : `💚 ${t}'s hearts went back up`, s.target === me];
+  if (s.kind === 'give') return [`🤝 ${a} gave you ${esc(s.detail)}`, true];
+  return [describe(s), true];
+}
+
 function filter() {
   const from = +$('from').value || 0;
-  steps = all.filter((s, k) => k >= all.findIndex(r => r.id === from || !from) && ($('showTest').checked || !s.test) && ($('showMoves').checked || s.kind !== 'move'));
+  steps = all.filter((s, k) => k >= all.findIndex(r => r.id === from || !from) && ($('showTest').checked || !s.test) && ($('showMoves').checked || s.kind !== 'move') && (!povName() || povSees(s, povName())));
   $('scrub').max = Math.max(0, steps.length - 1);
   i = Math.min(i, Math.max(0, steps.length - 1));
   draw();
@@ -106,25 +126,31 @@ function draw() {
   $('scrub').value = i;
   if (!s) { $('caption').querySelector('.d').textContent = 'Nothing recorded yet.'; $('board').innerHTML = ''; return; }
   $('caption').querySelector('.t').textContent = new Date(s.ts).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET';
-  $('caption').querySelector('.d').innerHTML = describe(s) + (s.guess ? ' <small title="Reconstructed from the feed, not recorded">🔍 reconstructed</small>' : '');
+  const me = povName(), [cap, showActor] = me ? povCaption(s, me) : [describe(s), true];
+  const mine = me && s.board.find(p => p.name === me);
+  $('caption').querySelector('.mine').textContent = mine ? `👁️ ${me}'s view · AP ${mine.ap} · range ${mine.range}${mine.alive ? '' : ' · eliminated'}` : '';
+  $('caption').querySelector('.d').innerHTML = cap + (s.guess ? ' <small title="Reconstructed from the feed, not recorded">🔍 reconstructed</small>' : '');
 
   const px = Math.max(18, Math.min(44, Math.floor((Math.min(innerWidth, innerHeight * 1.1) - 60) / size)));
   const b = $('board'); b.style.gridTemplateColumns = `repeat(${size}, ${px}px)`; b.style.gridAutoRows = px + 'px';
   const at = {}; for (const p of s.board) at[p.x + ',' + p.y] = p;
-  const actor = s.board.find(p => p.name === s.actor), showAp = $('showAp').checked;
+  const showAp = $('showAp').checked && !me;
+  // range shading: the acting player's (normal mode) or your own (POV mode)
+  const shade = me ? mine : (showAp ? s.board.find(p => p.name === s.actor) : null);
   let html = '';
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
     const p = at[x + ',' + y]; const cls = ['c'];
-    if (showAp && actor && actor.alive && inRange(actor.x, actor.y, x, y, actor.range)) cls.push('range');
+    if (shade && shade.alive && inRange(shade.x, shade.y, x, y, shade.range)) cls.push('range');
     let inner = '';
     if (p) {
       if (!p.alive) cls.push('dead');
-      if (p.name === s.actor) cls.push('actor');
-      if (p.name === s.target && s.actor) cls.push('target', ...(s.kind === 'heal' || s.kind === 'give' || s.kind === 'revive' ? ['heal'] : []));
+      if (p.name === s.actor && showActor) cls.push('actor');
+      if (me && p.name === me && p.name !== s.actor) cls.push('me');
+      if (p.name === s.target && s.actor && !(me && s.kind === 'give' && s.target !== me)) cls.push('target', ...(s.kind === 'heal' || s.kind === 'give' || s.kind === 'revive' ? ['heal'] : []));
       const ic = icons[p.id] || {};
       inner = iconHtml(ic.icon, ic.backup) + `<span class="nm">${esc(p.name)}</span>`
         + `<span class="hp">${p.alive ? '❤️'.repeat(Math.max(0, p.hp)) : '💀'}</span>`
-        + (showAp && p.alive ? `<span class="ap">${p.ap}</span>` : '');
+        + ((showAp || (me && p.name === me)) && p.alive ? `<span class="ap">${p.ap}</span>` : '');
     }
     html += `<div class="${cls.join(' ')}">${inner}</div>`;
   }
@@ -143,7 +169,7 @@ $('prev').onclick = () => step(-1); $('next').onclick = () => step(1);
 $('play').onclick = () => play(!timer);
 $('scrub').oninput = e => { i = +e.target.value; draw(); };
 $('speed').onchange = () => { if (timer) play(true); };
-for (const id of ['from', 'showMoves', 'showTest']) $(id).onchange = () => { i = 0; filter(); };
+for (const id of ['from', 'showMoves', 'showTest', 'pov', 'povWho']) $(id).onchange = () => { i = 0; filter(); };
 $('showAp').onchange = draw;
 addEventListener('resize', draw);
 addEventListener('keydown', e => {
@@ -157,7 +183,7 @@ addEventListener('keydown', e => {
 (async () => {
   const { data: { session } } = await sb.auth.getSession();
   if (!session) return $('msg').innerHTML = 'Log in on the <a href="./" style="color:var(--accent)">game page</a> first, then come back here.';
-  const { data: me } = await sb.from('players').select('is_admin').eq('id', session.user.id).maybeSingle();
+  const { data: me } = await sb.from('players').select('is_admin, name').eq('id', session.user.id).maybeSingle();
   if (!me?.is_admin) return $('msg').textContent = 'The replay is admin-only.';
   const [{ data: g }, { data: pp }] = await Promise.all([sb.from('game').select('size').single(), sb.from('public_players').select('id, icon, backup_icon')]);
   size = g?.size || 19;
@@ -177,6 +203,8 @@ addEventListener('keydown', e => {
     + '<optgroup label="Days">' + days.map(([id, d]) => `<option value="${id}">📅 ${d}</option>`).join('') + '</optgroup>'
     + '<optgroup label="Starts &amp; snapshots">' + starts.map(s =>
     `<option value="${s.id}">${describe(s).replace(/<[^>]+>/g, '')} · ${dayOf(s)}${s.test ? ' (test)' : ''}</option>`).join('') + '</optgroup>';
+  const names = [...new Set(all.flatMap(s => s.board.map(p => p.name)))].sort((a, b) => a.localeCompare(b));
+  $('povWho').innerHTML = names.map(n => `<option${n === me.name ? ' selected' : ''}>${esc(n)}</option>`).join('');
   $('msg').classList.add('hidden'); $('controls').classList.remove('hidden');
   filter();
 })();
