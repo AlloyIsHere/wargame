@@ -222,6 +222,39 @@ begin
 end $$;
 
 -- ---------- actions ---------------------------------------------------
+-- ---------- replay log (admin only, for making videos) ----------------
+-- Every action, with a snapshot of the whole board after it.
+create table if not exists replay_log (
+  id     bigserial primary key,
+  ts     timestamptz not null default now(),
+  kind   text not null,
+  actor  text,             -- name at the time
+  target text,
+  detail text,
+  test   boolean not null default false,
+  board  jsonb not null    -- [{id,name,x,y,hp,ap,range,alive}]
+);
+alter table replay_log enable row level security;
+drop policy if exists "admin reads replay" on replay_log;
+create policy "admin reads replay" on replay_log for select to authenticated
+  using (exists (select 1 from players where id = auth.uid() and is_admin));
+
+create or replace function _replay(p_kind text, p_actor uuid, p_target uuid, p_detail text)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  insert into replay_log(kind, actor, target, detail, test, board)
+  select p_kind,
+         (select name from players where id = p_actor),
+         (select name from players where id = p_target),
+         p_detail,
+         (select test from game where id = 1),
+         coalesce((select jsonb_agg(jsonb_build_object('id', id, 'name', name, 'x', x, 'y', y, 'hp', hp,
+                                   'ap', ap, 'range', range, 'alive', alive) order by name)
+                   from players where x is not null), '[]');
+end $$;
+grant select on replay_log to authenticated;
+revoke all on function _replay(text, uuid, uuid, text) from public, anon, authenticated;
+
 create or replace function act_move(dir text)
 returns void language plpgsql security definer set search_path = public as $$
 declare p players; nx int; ny int; sz int;
@@ -237,6 +270,7 @@ begin
     raise exception 'That tile is occupied';
   end if;
   update players set x = nx, y = ny, ap = ap - 1 where id = p.id;
+  perform _replay('move', p.id, null, dir);
 end $$;
 
 create or replace function act_attack(t uuid)
@@ -264,6 +298,7 @@ begin
   else
     perform _log('hit', format('You were hit! %s HP left', v.hp - 1), v.id);
   end if;
+  perform _replay(case when v.hp - 1 <= 0 then 'kill' else 'attack' end, p.id, v.id, format('%s HP left', greatest(0, v.hp - 1)));
 end $$;
 
 create or replace function act_give(t uuid, amount int default 1)
@@ -280,6 +315,7 @@ begin
   update players set ap = ap + amount where id = v.id;
   perform _log('give', format('You gave %s AP to %s', amount, v.name), p.id);
   perform _log('give', format('%s gave you %s AP', p.name, amount), v.id);
+  perform _replay('give', p.id, v.id, format('%s AP', amount));
 end $$;
 
 -- Heal: 2 AP gives another living player in your range +1 HP (max 3). Only the two of you are told.
@@ -297,6 +333,7 @@ begin
   update players set hp = hp + 1 where id = v.id;
   perform _log('heal', format('💚 You healed %s (%s HP now)', v.name, v.hp + 1), p.id);
   perform _log('healed', format('💚 %s healed you! You have %s HP', p.name, v.hp + 1), v.id);
+  perform _replay('heal', p.id, v.id, null);
 end $$;
 
 create or replace function act_upgrade()
@@ -308,6 +345,7 @@ begin
   if p.range >= (select max_range from game where id = 1) then raise exception 'You are already at max range'; end if;
   update players set ap = ap - 2, range = range + 1 where id = p.id;
   perform _log('upgrade', format('You upgraded your range to %s', p.range + 1), p.id);  -- private
+  perform _replay('upgrade', p.id, null, format('range %s', p.range + 1));
 end $$;
 
 -- Revive: 6 AP, reviver must be in range of the dead player's last tile.
@@ -334,6 +372,7 @@ begin
   update players set alive = true, hp = 1, ap = 0, killed_by = null, x = nx, y = ny where id = v.id;
   perform _log('revive', format('✨ %s revived %s', p.name, v.name));
   perform _log('revived', format('✨ %s brought you back with 1 HP!', p.name), v.id);
+  perform _replay('revive', p.id, v.id, null);
 end $$;
 
 -- Jury: dead players vote for one living player per day (can change until 4 PM).
@@ -348,6 +387,7 @@ begin
   select day into d from game where id = 1;
   insert into votes(day, voter, target) values (d, p.id, v.id)
   on conflict (day, voter) do update set target = excluded.target;
+  perform _replay('vote', p.id, v.id, null);
 end $$;
 
 -- ---------- daily tick (4 PM Eastern) --------------------------------
@@ -359,6 +399,7 @@ create table if not exists no_payout_days (day date primary key, why text);
 alter table no_payout_days enable row level security;
 drop policy if exists "read no-payout days" on no_payout_days;
 create policy "read no-payout days" on no_payout_days for select to authenticated using (true);
+grant select on no_payout_days to authenticated;
 insert into no_payout_days values
   ('2026-12-24','Winter Break'), ('2026-12-25','Winter Break'), ('2026-12-28','Winter Break'),
   ('2026-12-29','Winter Break'), ('2026-12-30','Winter Break'), ('2026-12-31','Winter Break'),
@@ -424,6 +465,7 @@ begin
     perform _log('tick', '🌅 7:25 AM: everyone alive got +1 AP');
   end if;
   if not force then update game set last_slot = slot where id = 1; end if;
+  perform _replay('payout', null, null, array_to_string(winners, ', '));
 end $$;
 
 -- ---------- admin -----------------------------------------------------
@@ -601,6 +643,7 @@ begin
   perform _place_all();
   update game set status = 'pregame', test = false where id = 1;
   perform _log('start', '📍 Starting positions are out! Make your alliances before the game starts.');
+  perform _replay('positions', null, null, null);
 end $$;
 
 drop function if exists admin_start();
@@ -622,6 +665,7 @@ begin
   where id = 1;
   perform _log('start', case when p_test then '🧪 TEST RUN started. Nothing here counts.'
                                 else '🚩 The game has started!' end);
+  perform _replay('start', null, null, null);
 end $$;
 
 -- Test bots: fake players the admin can control.
@@ -780,6 +824,7 @@ begin
   perform _log('admin', format('Admin set you to hp=%s ap=%s range=%s pos=(%s,%s) alive=%s',
     coalesce(p_hp, v.hp), coalesce(p_ap, v.ap), coalesce(p_range, v.range),
     coalesce(p_x, v.x), coalesce(p_y, v.y), coalesce(p_alive, v.alive)), t);
+  perform _replay('admin_edit', t, null, null);
 end $$;
 
 -- Full stats incl. AP, admins only. Every use is announced to everyone.

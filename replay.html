@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grid Wars · Replay</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  :root { --bg:#13261c; --tile:#5f9a7c; --panel:#1d3528; --text:#eef5f0; --accent:#f5c542; --red:#e5484d; --green:#3ecf8e; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px system-ui, sans-serif; display:flex; flex-direction:column; align-items:center; min-height:100vh; }
+  h1 { margin:14px 0 4px; font-size:22px; letter-spacing:1px; }
+  #caption { min-height:64px; text-align:center; margin:6px 12px; }
+  #caption .t { opacity:.7; font-size:14px; }
+  #caption .d { font-size:24px; font-weight:700; }
+  #wrap { position:relative; }
+  #board { display:grid; gap:2px; background:#0b1711; padding:2px; border-radius:6px; }
+  .c { background:var(--tile); position:relative; display:flex; align-items:center; justify-content:center; border-radius:2px; transition:background .2s; }
+  .c img, .c span.i { width:80%; height:80%; object-fit:cover; border-radius:3px; display:flex; align-items:center; justify-content:center; }
+  .c .hp { position:absolute; bottom:-1px; left:0; right:0; text-align:center; font-size:9px; line-height:1; }
+  .c .nm { position:absolute; top:-1px; left:0; right:0; text-align:center; font-size:8px; line-height:1; white-space:nowrap; overflow:hidden; text-shadow:0 0 2px #000; }
+  .c .ap { position:absolute; top:0; right:1px; font-size:9px; color:var(--accent); text-shadow:0 0 2px #000; }
+  .c.dead img, .c.dead span.i { filter:grayscale(1); opacity:.45; }
+  .c.actor { box-shadow:0 0 0 3px var(--accent); z-index:2; }
+  .c.target { box-shadow:0 0 0 3px var(--red); z-index:2; }
+  .c.target.heal { box-shadow:0 0 0 3px var(--green); }
+  .c.range { background:#4b8467; }
+  #boom { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:110px; pointer-events:none; opacity:0; transition:opacity .25s; }
+  #controls { background:var(--panel); padding:10px 14px; border-radius:8px; margin:12px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:center; max-width:900px; }
+  button, select { font:inherit; background:#2c5040; color:var(--text); border:1px solid #4a7a62; border-radius:6px; padding:6px 10px; cursor:pointer; }
+  input[type=range] { width:260px; }
+  #msg { margin:20px; text-align:center; }
+  .hidden { display:none !important; }
+  small { opacity:.7; }
+</style>
+</head>
+<body>
+<h1>⚔️ GRID WARS · REPLAY</h1>
+<div id="msg">Loading…</div>
+<div id="caption"><div class="t"></div><div class="d"></div></div>
+<div id="wrap"><div id="board"></div><div id="boom">💀</div></div>
+<div id="controls" class="hidden">
+  <button id="prev">⏮</button><button id="play">▶️ Play</button><button id="next">⏭</button>
+  <input type="range" id="scrub" min="0" value="0"> <span id="pos"></span>
+  <label>Speed <select id="speed"><option value="2000">Slow</option><option value="1000" selected>Normal</option><option value="500">Fast</option><option value="200">Very fast</option></select></label>
+  <label>From <select id="from"></select></label>
+  <label><input type="checkbox" id="showMoves" checked> Moves</label>
+  <label><input type="checkbox" id="showAp"> Show AP &amp; range</label>
+  <label><input type="checkbox" id="showTest"> Test runs</label>
+  <small>Press <b>H</b> to hide these controls while recording, <b>Space</b> to play/pause, <b>←/→</b> to step.</small>
+</div>
+<script>
+const SUPABASE_URL = 'https://skhbtlcblowzpaebeazb.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_xihZJ5GxJ450t2tyYQDPkg_g89TAXXN';
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const $ = id => document.getElementById(id);
+
+let all = [], steps = [], i = 0, timer = null, size = 19, icons = {};
+
+function iconFail(img) { const s = document.createElement('span'); s.className = 'i'; s.textContent = img.dataset.bk || '❓'; img.replaceWith(s); }
+function iconHtml(icon, backup) {
+  if (!icon) icon = backup || '❓';
+  if (icon.startsWith('data:image') || /^https?:\/\//.test(icon)) {
+    const im = document.createElement('img'); im.src = icon; im.dataset.bk = backup || '❓';
+    im.setAttribute('onerror', 'iconFail(this)'); return im.outerHTML;
+  }
+  const s = document.createElement('span'); s.className = 'i'; s.textContent = icon; return s.outerHTML;
+}
+const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// Same range shape as the game: (2r+1) square plus a "+" one tile further.
+const inRange = (ax, ay, bx, by, r) => { const dx = Math.abs(ax - bx), dy = Math.abs(ay - by);
+  return Math.max(dx, dy) <= r || (dx === 0 && dy === r + 1) || (dy === 0 && dx === r + 1); };
+
+function describe(s) {
+  const a = esc(s.actor), t = esc(s.target);
+  switch (s.kind) {
+    case 'move': return `🚶 ${a} moved ${esc(s.detail)}`;
+    case 'attack': return `💥 ${a} hit ${t} (${esc(s.detail)})`;
+    case 'kill': return `💀 ${a} eliminated ${t}!`;
+    case 'give': return `🤝 ${a} gave ${t} ${esc(s.detail)}`;
+    case 'heal': return `💚 ${a} healed ${t}`;
+    case 'upgrade': return `🎯 ${a} upgraded to ${esc(s.detail)}`;
+    case 'revive': return `✨ ${a} revived ${t}`;
+    case 'vote': return `⚖️ ${a} voted for ${t}`;
+    case 'payout': return `☀️ 4 PM payout: everyone +1 AP${s.detail ? ` · jury: ${esc(s.detail)}` : ''}`;
+    case 'positions': return '📍 Starting positions revealed';
+    case 'start': return '⚔️ The game begins!';
+    case 'admin_edit': return `🛠️ Admin edited ${a}`;
+    case 'snapshot': return `📸 ${esc(s.detail || 'Board snapshot')}`;
+    default: return esc(s.detail || s.kind);
+  }
+}
+
+function filter() {
+  const from = +$('from').value || 0;
+  steps = all.filter(s => s.id >= from && ($('showTest').checked || !s.test) && ($('showMoves').checked || s.kind !== 'move'));
+  $('scrub').max = Math.max(0, steps.length - 1);
+  i = Math.min(i, Math.max(0, steps.length - 1));
+  draw();
+}
+
+function draw() {
+  const s = steps[i];
+  $('pos').textContent = steps.length ? `${i + 1} / ${steps.length}` : '0 / 0';
+  $('scrub').value = i;
+  if (!s) { $('caption').querySelector('.d').textContent = 'Nothing recorded yet.'; $('board').innerHTML = ''; return; }
+  $('caption').querySelector('.t').textContent = new Date(s.ts).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET';
+  $('caption').querySelector('.d').innerHTML = describe(s);
+
+  const px = Math.max(18, Math.min(44, Math.floor((Math.min(innerWidth, innerHeight * 1.1) - 60) / size)));
+  const b = $('board'); b.style.gridTemplateColumns = `repeat(${size}, ${px}px)`; b.style.gridAutoRows = px + 'px';
+  const at = {}; for (const p of s.board) at[p.x + ',' + p.y] = p;
+  const actor = s.board.find(p => p.name === s.actor), showAp = $('showAp').checked;
+  let html = '';
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const p = at[x + ',' + y]; const cls = ['c'];
+    if (showAp && actor && actor.alive && inRange(actor.x, actor.y, x, y, actor.range)) cls.push('range');
+    let inner = '';
+    if (p) {
+      if (!p.alive) cls.push('dead');
+      if (p.name === s.actor) cls.push('actor');
+      if (p.name === s.target && s.actor) cls.push('target', ...(s.kind === 'heal' || s.kind === 'give' || s.kind === 'revive' ? ['heal'] : []));
+      const ic = icons[p.id] || {};
+      inner = iconHtml(ic.icon, ic.backup) + `<span class="nm">${esc(p.name)}</span>`
+        + `<span class="hp">${p.alive ? '❤️'.repeat(Math.max(0, p.hp)) : '💀'}</span>`
+        + (showAp && p.alive ? `<span class="ap">${p.ap}</span>` : '');
+    }
+    html += `<div class="${cls.join(' ')}">${inner}</div>`;
+  }
+  b.innerHTML = html;
+  const boom = $('boom'); boom.style.opacity = s.kind === 'kill' ? .55 : 0;
+}
+
+function step(d) { i = Math.max(0, Math.min(steps.length - 1, i + d)); draw(); }
+function play(on) {
+  clearInterval(timer); timer = null;
+  if (on) { if (i >= steps.length - 1) i = 0; timer = setInterval(() => { if (i >= steps.length - 1) return play(false); step(1); }, +$('speed').value); }
+  $('play').textContent = timer ? '⏸ Pause' : '▶️ Play';
+}
+
+$('prev').onclick = () => step(-1); $('next').onclick = () => step(1);
+$('play').onclick = () => play(!timer);
+$('scrub').oninput = e => { i = +e.target.value; draw(); };
+$('speed').onchange = () => { if (timer) play(true); };
+for (const id of ['from', 'showMoves', 'showTest']) $(id).onchange = () => { i = 0; filter(); };
+$('showAp').onchange = draw;
+addEventListener('resize', draw);
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'SELECT') return;
+  if (e.key === 'h' || e.key === 'H') $('controls').classList.toggle('hidden');
+  if (e.key === ' ') { e.preventDefault(); play(!timer); }
+  if (e.key === 'ArrowRight') step(1);
+  if (e.key === 'ArrowLeft') step(-1);
+});
+
+(async () => {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) return $('msg').innerHTML = 'Log in on the <a href="./" style="color:var(--accent)">game page</a> first, then come back here.';
+  const { data: me } = await sb.from('players').select('is_admin').eq('id', session.user.id).maybeSingle();
+  if (!me?.is_admin) return $('msg').textContent = 'The replay is admin-only.';
+  const [{ data: g }, { data: pp }] = await Promise.all([sb.from('game').select('size').single(), sb.from('public_players').select('id, icon, backup_icon')]);
+  size = g?.size || 19;
+  for (const p of pp || []) icons[p.id] = { icon: p.icon, backup: p.backup_icon };
+  for (let from = 0; ; from += 1000) {   // the API returns at most 1000 rows per request
+    const { data, error } = await sb.from('replay_log').select('*').order('id').range(from, from + 999);
+    if (error) return $('msg').textContent = 'Error: ' + error.message;
+    all.push(...data); if (data.length < 1000) break;
+  }
+  // grow the board if an older season used a bigger one
+  for (const s of all) for (const p of s.board) size = Math.max(size, p.x + 1, p.y + 1);
+  const starts = all.filter(s => s.kind === 'start' || s.kind === 'positions' || s.kind === 'snapshot');
+  $('from').innerHTML = '<option value="0">Beginning</option>' + starts.map(s =>
+    `<option value="${s.id}">${describe(s).replace(/<[^>]+>/g, '')} · ${new Date(s.ts).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}${s.test ? ' (test)' : ''}</option>`).join('');
+  $('msg').classList.add('hidden'); $('controls').classList.remove('hidden');
+  filter();
+})();
+</script>
+</body>
+</html>
