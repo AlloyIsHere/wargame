@@ -246,14 +246,15 @@ function showJoin() {
 // ---------- data ----------
 async function load() {
   const uid = (await sb.auth.getUser()).data.user?.id;
-  const [g, pp, m, ev, v] = await Promise.all([
+  const [g, pp, m, ev, v, np] = await Promise.all([
     sb.from('game').select('*').single(),
     sb.from('public_players').select('*'),
     sb.from('players').select('*').eq('id', uid).maybeSingle(),
     sb.from('events').select('*').order('id', { ascending: false }).limit(60),
     sb.from('votes').select('*'),
+    sb.from('no_payout_days').select('day'),
   ]);
-  game = g.data; players = pp.data || []; me = m.data;
+  game = g.data; players = pp.data || []; me = m.data; noPay = new Set((np.data || []).map(r => r.day));
   myVote = (v.data || []).find(x => x.day === game?.day);
   render(ev.data || []);
   loadChats();
@@ -399,14 +400,16 @@ function updateButtons() {
 }
 
 // Time until the next payout (4 PM New York time, weekdays only)
+let noPay = new Set();   // school-closed days (YYYY-MM-DD) with no payout
 function countdown() {
   const ny = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }));
   const at = (h, m, add = 0) => { const d = new Date(ny); d.setDate(d.getDate() + add); d.setHours(h, m, 0, 0); return d; };
   const slots = [];
-  for (let add = 0; add <= 3; add++) slots.push(at(16, 0, add));
-  const t = slots.find(d => d > ny && d.getDay() !== 0 && d.getDay() !== 6);
+  for (let add = 0; add <= 30; add++) slots.push(at(16, 0, add));
+  const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const t = slots.find(d => d > ny && d.getDay() !== 0 && d.getDay() !== 6 && !noPay.has(ymd(d)));
   const s = Math.floor((t - ny) / 1000), h = Math.floor(s / 3600);
-  return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h (no payouts on weekends)` : `${h}h ${Math.floor(s % 3600 / 60)}m`;
+  return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h (no payouts on weekends or school-closed days)` : `${h}h ${Math.floor(s % 3600 / 60)}m`;
 }
 
 // ---------- actions ----------

@@ -353,14 +353,30 @@ end $$;
 -- ---------- daily tick (4 PM Eastern) --------------------------------
 -- Payout time (New York time): 16:00 Monday-Friday = +1 AP and the jury vote closes.
 -- No payouts on Saturday or Sunday. (The 07:25 morning payout was removed.)
--- Most recent weekday payout time at or before t.
+-- Days with no payout (school closed). Add more with:
+--   insert into no_payout_days values ('2027-01-18', 'MLK Day');
+create table if not exists no_payout_days (day date primary key, why text);
+alter table no_payout_days enable row level security;
+drop policy if exists "read no-payout days" on no_payout_days;
+create policy "read no-payout days" on no_payout_days for select to authenticated using (true);
+insert into no_payout_days values
+  ('2026-12-24','Winter Break'), ('2026-12-25','Winter Break'), ('2026-12-28','Winter Break'),
+  ('2026-12-29','Winter Break'), ('2026-12-30','Winter Break'), ('2026-12-31','Winter Break'),
+  ('2027-01-01','Winter Break'), ('2027-01-18','MLK Day'), ('2027-02-15','Presidents Day'),
+  ('2027-03-10','Eid'), ('2027-03-22','Spring Recess'), ('2027-03-23','Spring Recess'),
+  ('2027-03-24','Spring Recess'), ('2027-03-25','Spring Recess'), ('2027-03-26','Spring Recess'),
+  ('2027-05-31','Memorial Day')
+on conflict (day) do nothing;
+
+-- Most recent payout time at or before t: weekdays at 4 PM, skipping no-payout days.
 create or replace function _last_slot(t timestamp)
-returns timestamp language sql immutable as $$
+returns timestamp language sql stable set search_path = public as $$
   select max(x) from (
     select (t::date - i) + tm as x
-    from generate_series(0, 3) i, unnest(array[time '16:00']) tm
+    from generate_series(0, 30) i, unnest(array[time '16:00']) tm
   ) s
   where x <= t and extract(isodow from x) < 6
+    and not exists (select 1 from no_payout_days n where n.day = x::date)
 $$;
 
 create or replace function daily_tick(force boolean default false)
